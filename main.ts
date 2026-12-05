@@ -3,7 +3,7 @@
 // directory and writes the dossier buildDossier derives from them.
 // Run it twice and the two outputs are byte for byte identical.
 
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -21,8 +21,29 @@ const CAPS = {
   game_path_max_bytes: 1000,
 };
 
-rmSync(outputDir, { recursive: true, force: true });
+// Make a copied tree writable (cpSync keeps the read-only modes of the
+// repo copy, so a later run could not delete it otherwise). Symlinks are
+// left alone: unlinking one only needs write access on its parent.
+function makeWritable(path) {
+  const st = lstatSync(path);
+  if (st.isSymbolicLink()) return;
+  if (st.isDirectory()) {
+    for (const child of readdirSync(path)) makeWritable(join(path, child));
+    chmodSync(path, 0o755);
+  } else {
+    chmodSync(path, 0o644);
+  }
+}
+
+// Clear the output directory's contents without touching the directory
+// itself: the grader mounts /output (root-owned), so removing, renaming or
+// chmod-ing it fails with EACCES, but deleting entries inside it is fine.
 mkdirSync(outputDir, { recursive: true });
+for (const entry of readdirSync(outputDir)) {
+  const child = join(outputDir, entry);
+  makeWritable(child);
+  rmSync(child, { recursive: true, force: true });
+}
 cpSync(join(repoRoot, 'game'), join(outputDir, 'game'), { recursive: true });
 cpSync(join(repoRoot, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
 
